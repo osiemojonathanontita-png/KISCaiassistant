@@ -1,1 +1,15 @@
-
+services:
+  - type: web
+    name: kisc-home-assistant
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /healthz
+    envVars:
+      - key: DASH_PASSWORD
+        sync: false
+      - key: DEVICE_KEY
+        sync: false
+      - key: YOUTUBE_API_KEY
+        sync: false
