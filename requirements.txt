@@ -4,8 +4,6 @@ SOFTWARE
 - Arduino IDE 2
 - Board package: "esp32 by Espressif Systems", version 3.0.7  (board: ESP32 Dev Module)
 - Libraries (Library Manager):
-    ESPAsyncWebServer  (by ESP32Async)
-    AsyncTCP           (by ESP32Async)
     ArduinoJson
     Adafruit GFX Library
     Adafruit SSD1306
@@ -20,11 +18,9 @@ SETTINGS IN THE SKETCH
 - HIGH_LOAD_W, TARIFF_KES  : alert level and cost per kWh
 
 PARTS IN USE NOW
-- ESP32 30-pin, 8-channel relay board, SSD1306 OLED, RGB LED, 8 push buttons, 5 V supply
+- ESP32 30-pin, 8-channel relay board, SSD1306 OLED, RGB LED, 5 V supply
 
 UPGRADE PARTS (set USE_PZEM / USE_GSM to true after wiring)
-- PCF8574 I/O module, address 0x20 (takes over the 8 buttons)
-    VCC 3.3V, GND, SDA GPIO21, SCL GPIO22, buttons from P0..P7 to GND
 - PZEM-004T v3.0 with current transformer (one single-phase mains feed)
     5V, GND, PZEM TX -> voltage divider -> GPIO34, PZEM RX <- GPIO4
 - SIM800L module with antenna and SIM card (SIM PIN lock turned off)
@@ -38,6 +34,7 @@ Mains wiring, including the PZEM and relay loads, must be done by a qualified el
 Relay boards are small: use contactors for pumps and whole buildings.
 
 LIMITS
+- No push buttons. Without internet, use the ESP32 local web page, or SMS once GSM is fitted.
 - The PZEM measures the total only. Power per building stays an estimate.
 - Solar and battery values are still simulated.
 - SIM800L works on 2G only.
