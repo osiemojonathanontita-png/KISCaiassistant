@@ -86,11 +86,11 @@ addPage('home','&#127968;','Home',`
  <h2>How to use this system</h2>
  <div class="guide">
   <div class="glass"><h3>&#127908; Talk to ${NAME}</h3><ol><li>Open this page in Chrome or Edge.</li><li>Allow the microphone when asked. Tap the page once if it does not start.</li><li>Say "${NAME}, turn on the library". No button is needed.</li><li>Keep this page open and the screen on.</li></ol></div>
-  <div class="glass"><h3>&#128268; Switch devices</h3><p>"${NAME}, turn off the boys"<br>"${NAME}, all off"<br>"${NAME}, status"</p><p>Or use <b>Building Controls</b> on the left, or the push buttons on the wall. "All" leaves the water pumps and CCTV alone.</p></div>
+  <div class="glass"><h3>&#128268; Switch devices</h3><p>"${NAME}, turn off the boys"<br>"${NAME}, all off"<br>"${NAME}, status"</p><p>Or use <b>Building Controls</b> on the left. "All" leaves the water pumps and CCTV alone.</p></div>
   <div class="glass"><h3>&#9200; Schedules</h3><ol><li>Open <b>Lighting &amp; Schedules</b>.</li><li>Set the ON and OFF times and days, then enable.</li><li>In <b>Building Controls</b>, set the mode to AUTOMATIC.</li></ol></div>
   <div class="glass"><h3>&#128214; Stories, music and video</h3><p>"${NAME}, tell me a story about courage"<br>"${NAME}, play music"<br>"${NAME}, play fractions video on YouTube"<br>"${NAME}, stop"</p></div>
   <div class="glass"><h3>&#128241; SMS commands</h3><p>After the GSM module is fitted, the administrator's phone can send <b>ON LIBRARY</b>, <b>OFF ALL</b> or <b>STATUS</b>.</p></div>
-  <div class="glass"><h3>&#128736; If something fails</h3><p><b>Controller offline:</b> check the ESP32 power and school Wi-Fi.<br><b>Not hearing you:</b> check the microphone permission and internet.<br><b>Electrical fault:</b> call a qualified electrician.</p></div>
+  <div class="glass"><h3>&#128736; If something fails</h3><p><b>Connect to Wi-Fi message:</b> check the ESP32 power, its Wi-Fi and its light. Blue means connected.<br><b>Not hearing you:</b> check the microphone permission and internet.<br><b>Electrical fault:</b> call a qualified electrician.</p></div>
  </div>`,first);
 if(logo)$('homeLogo').appendChild(logo.cloneNode());
 first.classList.remove('active');
@@ -136,7 +136,7 @@ const fab=document.createElement('button');
 fab.id='fab';fab.innerHTML='&#127908;';fab.title='Talk';
 document.body.appendChild(fab);
 const banner=document.createElement('div');
-banner.id='offline';banner.textContent='Controller offline';
+banner.id='offline';banner.textContent='Connect the controller to Wi-Fi';
 document.body.appendChild(banner);
 
 function add(text,who){
@@ -163,6 +163,9 @@ let online=false;
 async function check(){
   try{online=(await fetch('/api/data')).ok;}catch(e){online=false;}
   banner.style.display=online?'none':'block';
+  const link=$('linkText');
+  link.textContent=online?'Live':'Connect to Wi-Fi';
+  link.previousElementSibling.style.background=online?'#3b82f6':'#b91c1c';
 }
 setInterval(check,5000);check();
 
