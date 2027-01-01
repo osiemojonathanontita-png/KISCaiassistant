@@ -70,3 +70,4 @@ body.playing .footer{padding-bottom:280px;}
 .ver{font-size:11px;color:var(--muted);font-weight:400;}
 @media(max-width:768px){#dock{left:50%;transform:translateX(-50%);width:min(340px,calc(100vw - 16px));}}
 .feel{max-width:780px;margin:0 auto 18px;text-align:center;}
+.qa{display:flex;flex-direction:column;gap:8px;margin-top:16px;}
