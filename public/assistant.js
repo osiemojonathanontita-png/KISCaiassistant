@@ -171,7 +171,31 @@ setInterval(check,5000);check();
 
 // ---------- Speaking ----------
 let talking=false,rec=null,awakeUntil=0,blocked=false,retryAt=0;
-function hush(){if(window.speechSynthesis)speechSynthesis.cancel();talking=false;}
+let reading=0,readTimer=null,line=null;   // "reading" changes whenever a story is stopped
+function hush(){reading++;clearTimeout(readTimer);if(window.speechSynthesis)speechSynthesis.cancel();talking=false;}
+// Reads a long text one sentence at a time. During the long pauses the mic listens again.
+function narrate(text){
+  hush();
+  if(!$('speakOn').checked||!window.speechSynthesis)return;
+  const mine=reading,steps=[];
+  text.split('\n').forEach(par=>{
+    if(par==='~'){steps.push({wait:15000});return;}
+    (par.match(/[^.!?]+[.!?"]*/g)||[]).forEach(t=>steps.push({text:t}));
+    steps.push({wait:1200});
+  });
+  let i=0;
+  (function next(){
+    if(mine!==reading)return;
+    const step=steps[i++];
+    if(!step){talking=false;return;}
+    if(step.wait){if(step.wait>5000)talking=false;readTimer=setTimeout(next,step.wait);return;}
+    talking=true;if(rec)rec.abort();
+    line=new SpeechSynthesisUtterance(step.text);line.rate=0.9;line.pitch=1.05;
+    const v=chosenVoice();if(v){try{line.voice=v;line.lang=v.lang;}catch(e){}}
+    line.onend=line.onerror=()=>{if(mine===reading)next();};
+    speechSynthesis.speak(line);
+  })();
+}
 function say(text){
   add(text,'bot');
   if(!$('speakOn').checked||!window.speechSynthesis)return;
@@ -215,6 +239,7 @@ $('testVoice').onclick=()=>say('Hello, I am '+NAME+'. How can I help you today?'
 
 // ---------- Music ----------
 const audio=new Audio();
+let queue=[],queueAt=0;        // YouTube songs playing one after another
 let songs=[],song=0,ac=null,gain=null,melody=null,note=0;
 const TUNE=[262,330,392,440,392,330,294,349,440,392,330,294];
 const vol=()=>+$('vol').value;
@@ -240,13 +265,16 @@ function playMelody(){
   },650);
 }
 function play(){
+  if(frame())closeVideo();
   if(!songs.length){$('track').textContent='Calm melody (built in)';playMelody();return;}
   clearInterval(melody);melody=null;
   if(audio.dataset.i!==String(song)){audio.src=songs[song].url;audio.dataset.i=song;}
   audio.volume=vol();$('track').textContent=songs[song].name;
   audio.play().catch(()=>add('Tap Play to start the music.','bot'));
 }
-function skip(step){if(songs.length)song=(song+step+songs.length)%songs.length;play();}
+function skip(step){
+  if(frame()&&queue.length){queueAt=(queueAt+step+queue.length)%queue.length;playQueue();return;}
+ if(songs.length)song=(song+step+songs.length)%songs.length;play();}
 audio.onended=()=>skip(1);
 $('songs').onchange=e=>{
   songs.forEach(s=>URL.revokeObjectURL(s.url));
@@ -287,7 +315,9 @@ function story(t){
 let lastStory='';
 function tell(text){
   stopMusic();pauseVideo();lastStory=text;
-  $('storyText').textContent=text;showPage('stories');say(text);
+  $('storyText').textContent=text.replace(/\n~\n/g,'\n\n* * *\n\n');showPage('stories');
+  add(text.split('\n')[0]+' Say "'+NAME+', stop" in a pause, or press Stop.','bot');
+  narrate(text);
 }
 Object.keys(STORIES).forEach(k=>{
   const b=document.createElement('button');b.className='btn';
@@ -295,13 +325,29 @@ Object.keys(STORIES).forEach(k=>{
   b.onclick=()=>tell(STORIES[k]);$('storyPicks').appendChild(b);
 });
 
+// ---------- Stories that fit the mood ----------
+const findMood=t=>MOODS.find(m=>m.match.test(t));
+const storyOf=k=>(MOODS.find(m=>m.key===k)||{}).story||STORIES[k];
+function session(m){
+  const more=SESSIONS[m.key].map(storyOf);
+  return [m.open,m.story,'~',BREAK,more.join('\n~\nHere is the next one.\n'),'~',m.close].join('\n');
+}
+function moodTell(m){
+  tell(session(m));
+  if(m.key!=='happy')playMelody();      // soft music under the story
+}
+MOODS.forEach(m=>{
+  const b=document.createElement('button');b.className='btn';b.textContent=m.label;
+  b.onclick=()=>moodTell(m);$('storyPicks').appendChild(b);
+});
+
 // ---------- YouTube ----------
 const frame=()=>$('ytPlayer').querySelector('iframe');
 function pauseVideo(){const f=frame();if(f)f.contentWindow.postMessage('{"event":"command","func":"pauseVideo","args":""}','*');}
-function closeVideo(){$('ytPlayer').innerHTML='';}
-function showVideo(id){
+function closeVideo(){$('ytPlayer').innerHTML='';queue=[];}
+function showVideo(id,next){
   stopMusic();hush();
-  $('ytPlayer').innerHTML='<iframe src="https://www.youtube-nocookie.com/embed/'+id+'?autoplay=1&enablejsapi=1" allow="autoplay; encrypted-media; fullscreen; picture-in-picture" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>';
+  $('ytPlayer').innerHTML='<iframe src="https://www.youtube-nocookie.com/embed/'+id+'?autoplay=1&enablejsapi=1'+(next&&next.length?'&playlist='+next.join(','):'')+'" allow="autoplay; encrypted-media; fullscreen; picture-in-picture" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>';
 }
 async function youtube(q){
   q=q.trim();showPage('youtube');
@@ -333,8 +379,25 @@ async function youtube(q){
   $('ytNote').appendChild(a);
 }
 
+// ---------- Music from YouTube ----------
+const found={};   // remembers searches, to save the daily allowance
+function playQueue(){showVideo(queue[queueAt],queue.slice(queueAt+1));}
+async function music(q){
+  const words=(q||'calm instrumental study')+' music';
+  if(!found[words]){
+    try{const r=await fetch('/api/youtube?q='+encodeURIComponent(words));if(r.ok)found[words]=await r.json();}catch(e){}
+  }
+  const list=found[words];
+  if(!list||!list.length){
+    play();add('YouTube music is not available, so I am playing the built-in melody.','bot');return;
+  }
+  queue=list.map(v=>v.id);queueAt=0;
+  showPage('youtube');$('ytList').innerHTML='';$('ytNote').textContent='Playing: '+words;
+  playQueue();add('Playing '+words+'.','bot');
+}
+
 // ---------- Safety ----------
-const crisis=t=>/suicid|kill(ing)? myself|end (my|it) (life|all)|want to die|don'?t want to (live|be alive)|better off dead|hurt(ing)? myself|self.?harm|cut(ting)? myself/i.test(t);
+const crisis=t=>/suicid|kill(ing)? myself|end (my|it) (life|all)|want to die|don'?t want to (live|be alive)|better off dead|hurt(ing)? myself|self.?harm|cut(ting)? myself|no reason to live|not worth living|tired of (living|life)|can'?t go on|wish i (was|were) dead|disappear forever/i.test(t);
 function help(){
   hush();stopMusic();closeVideo();$('ytList').innerHTML='';$('handsFree').checked=false;
   if(current()!=='home')showPage('assistant');
@@ -388,7 +451,7 @@ async function run(raw){
   if(crisis(t)){help();return;}
   if(/weather|forecast|will it rain/.test(t)){showPage('home');sayWeather(/tomorrow/.test(t));return;}
   let m;
-  if(/youtube|\bvideos?\b/.test(t)&&!/turn|switch|stop|close/.test(t)){
+  if(/youtube|\bvideos?\b/.test(t)&&!/\b(music|songs?)\b/.test(t)&&!/turn|switch|stop|close/.test(t)){
     youtube(/youtu\.?be.*[\/=]/.test(t)?raw:t.replace(/\b(please|play|search|for|open|show|me|find|watch|on|in|youtube|a|the|videos?|of|about)\b/g,' ').replace(/\s+/g,' '));
     return;
   }
@@ -398,13 +461,16 @@ async function run(raw){
     if(k){showPage(names[k]);add('Opening '+names[k]+'.','bot');return;}
   }
   if(/^(go )?(back )?home$/.test(t)){showPage('home');return;}
-  const feeling=/\b(sad|low|lonely|stressed|upset|worried|anxious|unhappy|down|tired|bored)\b/;
-  if(feeling.test(t)&&/\b(i|i'm|im|me|feel|feeling)\b/.test(t)&&!/turn|switch|volume/.test(t)){
-    play();
-    say('I am sorry you are feeling this way. Here is some calm music and a short story. '+STORIES.hope+' If the feeling stays, please talk to someone you trust.');
+  // A feeling, described in the person's own words, or a story asked for by mood
+  const mood=findMood(t);
+  if(mood&&/\b(i|i'm|im|me|my|we|our|feel|feeling|story)\b/.test(t)&&!/turn|switch|volume|youtube|video|\bplay\b|weather/.test(t)){
+    moodTell(mood);return;
+  }
+  if(/story/.test(t)&&!/stop/.test(t)){
+    if(/story (about|on|of) /.test(t))tell(story(t));
+    else moodTell(MOODS.find(m=>m.key==='happy'));
     return;
   }
-  if(/story/.test(t)&&!/stop/.test(t)){tell(story(t));return;}
   if(/\b(be quiet|quiet|stop (talking|reading|the story))\b/.test(t)){hush();add('Okay.','bot');return;}
   if(/(stop|close|pause).*video/.test(t)){closeVideo();add('Video stopped.','bot');return;}
   if(/next (song|track)|^next$|skip/.test(t)){skip(1);return;}
@@ -412,7 +478,12 @@ async function run(raw){
   if(/louder|volume up/.test(t)){setVol(vol()+0.15);add('Volume up.','bot');return;}
   if(/quieter|volume down|softer/.test(t)){setVol(vol()-0.15);add('Volume down.','bot');return;}
   if(/^(stop|pause)\b.*(music|song)?$/.test(t)){hush();stopMusic();closeVideo();add('Stopped.','bot');return;}
-  if(/\b(play|music|song)\b/.test(t)&&!/turn|switch/.test(t)){hush();play();add('Playing music.','bot');return;}
+  if(/\b(play|music|song)\b/.test(t)&&!/turn|switch/.test(t)){
+    hush();
+    const q=t.replace(/\b(please|play|some|me|us|a|the|music|songs?|on|from|youtube)\b/g,' ').replace(/\s+/g,' ').trim();
+    if(!q&&songs.length){play();add('Playing your songs.','bot');}else music(q);
+    return;
+  }
 
   let rest=t;const ids=[];
   ROOMS.forEach(([i,re])=>{if(rest.match(re)){ids.push(i);rest=rest.replace(re,' ');}});
@@ -506,7 +577,7 @@ function make(){
 }
 $('makeBtn').onclick=make;
 $('topic').onkeydown=e=>{if(e.key==='Enter')make();};
-$('readBtn').onclick=()=>{if(lastStory)say(lastStory);};
+$('readBtn').onclick=()=>{if(lastStory)narrate(lastStory);};
 $('quietBtn').onclick=hush;
 $('ytBtn').onclick=()=>youtube($('ytq').value);
 $('ytq').onkeydown=e=>{if(e.key==='Enter')youtube($('ytq').value);};
