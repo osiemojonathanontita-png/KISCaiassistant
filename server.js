@@ -57,6 +57,7 @@ const json = (req, res, code, obj) => send(req, res, code, 'application/json', J
 const FILES = {
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/theme.css': ['theme.css', 'text/css'],
+  '/moods.js': ['moods.js', 'text/javascript; charset=utf-8'],
   '/assistant.js': ['assistant.js', 'text/javascript; charset=utf-8'],
 };
 const COMMANDS = ['/api/relay', '/api/schedule', '/api/automation', '/api/settings', '/api/gsm'];
