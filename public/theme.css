@@ -60,3 +60,13 @@ body.athome #fab{display:none;}
 .guide p+p{margin-top:8px;color:var(--muted);}
 #voice{flex:1;min-width:150px;max-width:100%;}
 #voice option{color:#222;}
+.musicCard{margin-bottom:18px;}
+.videoList{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:14px;margin-top:14px;}
+#dock{display:none;position:fixed;left:272px;bottom:16px;width:340px;z-index:320;background:#1b111f;border:1px solid var(--border);border-radius:18px;padding:8px;box-shadow:0 16px 40px rgba(0,0,0,.6);}
+body.playing #dock{display:block;}
+body.playing .footer{padding-bottom:280px;}
+#dock iframe{width:100%;height:200px;border:0;border-radius:12px;display:block;}
+.dockBar{justify-content:center;margin-top:8px;}
+.ver{font-size:11px;color:var(--muted);font-weight:400;}
+@media(max-width:768px){#dock{left:50%;transform:translateX(-50%);width:min(340px,calc(100vw - 16px));}}
+.feel{max-width:780px;margin:0 auto 18px;text-align:center;}
