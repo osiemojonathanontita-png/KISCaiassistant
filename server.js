@@ -24,12 +24,15 @@ async function youtube(req, res, q) {
       part: 'snippet', type: 'video', videoEmbeddable: 'true', safeSearch: 'strict',
       maxResults: '8', q, key: process.env.YOUTUBE_API_KEY });
     const r = await fetch(u);
-    if (!r.ok) throw new Error(r.status);
+    if (!r.ok) {
+      const info = await r.json().catch(() => null);
+      throw new Error((info && info.error && info.error.message || 'Code ' + r.status).replace(/<[^>]*>/g, ''));
+    }
     const unescape = s => s.replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, '&');
     json(req, res, 200, (await r.json()).items.map(i => ({ id: i.id.videoId, title: unescape(i.snippet.title) })));
   } catch (e) {
     console.error('YouTube search failed:', e.message);
-    json(req, res, 502, { error: 'search failed' });
+    json(req, res, 502, { error: 'search failed', reason: String(e.message).slice(0, 200) });
   }
 }
 
@@ -57,7 +60,6 @@ const json = (req, res, code, obj) => send(req, res, code, 'application/json', J
 const FILES = {
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/theme.css': ['theme.css', 'text/css'],
-  '/moods.js': ['moods.js', 'text/javascript; charset=utf-8'],
   '/assistant.js': ['assistant.js', 'text/javascript; charset=utf-8'],
 };
 const COMMANDS = ['/api/relay', '/api/schedule', '/api/automation', '/api/settings', '/api/gsm'];
@@ -66,7 +68,7 @@ http.createServer((req, res) => {
   const url = new URL(req.url, 'http://x');
   const p = url.pathname;
 
-  if (p === '/healthz') return send(req, res, 200, 'text/plain', 'ok');
+  if (p === '/healthz') return send(req, res, 200, 'text/plain', 'ok version 5');
 
   // ---- ESP32 check-in: it sends its readings and receives waiting commands ----
   if (p === '/device/sync' && req.method === 'POST') {
