@@ -252,7 +252,7 @@ addPage('home','&#127968;','Home',`
   <div id="weatherDays"></div>
   <div class="small">Weather data by <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a></div>
  </div>
- <h2>How to use this system <small class="ver">version 5</small></h2>
+ <h2>How to use this system <small class="ver">version 6</small></h2>
  <div class="guide">
   <div class="glass"><h3>&#127908; Talk to ${NAME}</h3><ol><li>Open this page in Chrome or Edge.</li><li>Allow the microphone when asked. Tap the page once if it does not start.</li><li>Say "${NAME}, turn on the library". No button is needed.</li><li>Keep this page open and the screen on.</li></ol></div>
   <div class="glass"><h3>&#128268; Switch devices</h3><p>"${NAME}, turn off the boys"<br>"${NAME}, all off"<br>"${NAME}, status"</p><p>Or use <b>Building Controls</b> on the left. "All" leaves the water pumps and CCTV alone.</p></div>
@@ -630,6 +630,73 @@ function sayWeather(tomorrow){
   say((tomorrow?'Tomorrow':'Today')+' in '+PLACE.name+': '+sky(d.weather_code[i])[1].toLowerCase()+', up to '+Math.round(d.temperature_2m_max[i])+' degrees, with a '+d.precipitation_probability_max[i]+' percent chance of rain.');
 }
 
+// ---------- About the school. Check these facts with the school and edit as needed ----------
+const OFFICE="Please ask at the Principal's Office, or call the school on +254 794 264 430.";
+const REASONS=[
+ ['Two curriculum paths','Learners can follow the Kenyan competency based curriculum or the British Cambridge pathway.'],
+ ['One journey','You can grow from early years through primary, junior school and senior school, up to Sixth Form.'],
+ ['Personal support','The senior school offers small classes, form tutors, mentors, and career and university guidance.'],
+ ['More than books','There are sports, clubs, arts, debates, Model United Nations, science projects and leadership.'],
+ ['Boarding care','Boarders have house parents, supervised evening study, balanced meals and 24 hour supervision.'],
+ ['A wider community','Students from different backgrounds learn together, and the school is part of the Enko schools network.']
+];
+const WHY='Kitengela International is a wonderful place to learn. Here is why. '+REASONS.map(r=>r[1]).join(' ')+' For a visit or more details, '+OFFICE.charAt(0).toLowerCase()+OFFICE.slice(1);
+const about=document.createElement('div');
+about.innerHTML='<h2>Why learn at Kitengela International</h2><div class="guide">'+REASONS.map(r=>'<div class="glass"><h3>'+r[0]+'</h3><p>'+r[1]+'</p></div>').join('')+'</div><p class="intro" style="margin-top:14px;">'+OFFICE+'</p>';
+$('home').appendChild(about);
+
+// ---------- Ask about KISC: add or edit questions here ----------
+// [button label or "", words that match, answer]. The first match wins.
+const WELFARE=/\b(bull(y|ied|ying)|abus\w+|harass\w*|unsafe|beaten|complain\w*)\b/i;
+const FAQ=[
+ ['',/\b(fees?|cost|pay(ment)?|how much|scholarship|bursar\w*|term dates?|opening|closing|uniform|results?|mean grade|ranking|vacanc\w+|principal)\b/,'That is one for the office, and they will be happy to help. '+OFFICE],
+ ['How do I join?',/\b(join|admissions?|enrol\w*|apply|transfer|register)\b/,'We would love to welcome you. For admission requirements and dates, '+OFFICE.charAt(0).toLowerCase()+OFFICE.slice(1)],
+ ['Curriculum',/\b(curriculum|cambridge|cbc|cbe|igcse|subjects?|sixth form|a.levels?|btec)\b/,'You have great choices here: the Kenyan competency based curriculum or the British Cambridge pathway, with IGCSE in senior school and then A Levels or BTEC in Sixth Form.'],
+ ['Boarding',/\b(boarding|boarders?|hostel|dorm\w*)\b/,'Boarding is designed to be a home away from home, with house parents, supervised evening study, balanced meals, weekend activities and 24 hour supervision.'],
+ ['Sports and clubs',/\b(sports?|clubs?|games|activit\w+|arts?|music|drama|debate|science)\b/,'There is plenty to enjoy: sports, clubs and societies, creative and performing arts, debates, Model United Nations, science projects and leadership.'],
+ ['University and careers',/\b(universit\w+|careers?|college|future)\b/,'The senior school helps you plan ahead with personal career and university guidance, and a path into Sixth Form.'],
+ ['Teachers and support',/\b(teachers?|class(es)? size|small class\w*|support|mentor\w*|counsel\w*)\b/,'You will not be just a face in the crowd. The senior school offers small classes, form tutors and mentors.'],
+ ['Where is the school?',/\b(where|location|campus\w*|branch\w*|syokimau|athi|how many schools)\b/,'Kitengela International has schools serving Kitengela and nearby, including Syokimau and Athi River. For directions, '+OFFICE.charAt(0).toLowerCase()+OFFICE.slice(1)],
+ ['Transport and health',/\b(transport|bus|clinic|sick|sanatorium|health)\b/,'The school provides information on transport and a school sanatorium. '+OFFICE],
+ ['Levels offered',/\b(levels?|grades?|kindergarten|early years|primary|junior|senior|high school|ages?)\b/,'Learners are welcome from early years through primary, junior school and senior school, up to Sixth Form.'],
+ ['Book a visit',/\b(visit|tour|contact|phone|call|email)\b/,'Come and see us! You can book a tour on the school website, kisc.sc.ke, or call +254 794 264 430.'],
+ ['Why choose KISC?',/\b(why|best|good|about|tell me|kisc|kitengela)\b/,WHY]
+];
+function answer(q){
+  const t=q.toLowerCase();
+  if(WELFARE.test(t))return 'I am glad you spoke up, and you deserve to feel safe. Please tell a teacher, the counsellor or the Principal today. You can also call Childline Kenya free on 116.';
+  const hit=FAQ.find(f=>f[1].test(t));
+  return hit?hit[2]:'Good question. I do not know that yet. '+OFFICE;
+}
+const askNav=document.querySelector('[data-page="stories"]');
+addPage('ask','&#127979;','Ask About KISC',`
+ <div class="glass">
+  <div class="card-label">Ask anything about Kitengela International</div>
+  <div class="row" style="margin-top:12px;">
+   <input id="askQ" class="search-input" placeholder="e.g. Do you have boarding?">
+   <button class="btn btn-on" id="askGo">Ask</button>
+  </div>
+  <div class="row" id="askPicks" style="margin-top:12px;"></div>
+  <div id="askLog"></div>
+ </div>`,askNav);
+function ask(q){
+  q=q.trim();if(!q)return;
+  if(crisis(q)){help();return;}
+  showPage('ask');
+  const a=answer(q),pair=document.createElement('div');
+  pair.className='qa';
+  const mine=document.createElement('div');mine.className='msg me';mine.textContent=q;
+  const yours=document.createElement('div');yours.className='msg bot';yours.textContent=a;
+  pair.append(mine,yours);$('askLog').prepend(pair);
+  say(a);
+}
+FAQ.filter(f=>f[0]).forEach(f=>{
+  const b=document.createElement('button');b.className='btn';b.textContent=f[0];
+  b.onclick=()=>ask(f[0]);$('askPicks').appendChild(b);
+});
+$('askGo').onclick=()=>{ask($('askQ').value);$('askQ').value='';};
+$('askQ').onkeydown=e=>{if(e.key==='Enter'){ask(e.target.value);e.target.value='';}};
+
 // ---------- Commands ----------
 const ROOMS=[ // CCTV first, so "cctv office" is not also read as the main office
  [7,/cctv( office)?|camera/g],[0,/main( office)?|admin( office)?|\boffice\b/g],[1,/girls?/g],[2,/boys?/g],
@@ -654,6 +721,11 @@ async function run(raw){
   // Safety comes first: no story, music or video here, point to real people
   if(crisis(t)){help();return;}
   if(/weather|forecast|will it rain/.test(t)){showPage('home');sayWeather(/tomorrow/.test(t));return;}
+  // Questions about the school, or a welfare concern
+  if(!/turn|switch|youtube|video|\bplay\b/.test(t)&&(WELFARE.test(t)||
+     /\b(kisc|kitengela|school|fees?|admissions?|boarding|curriculum|cambridge|cbc|cbe|sixth form|principal|term dates?|uniform|scholarship)\b/.test(t))){
+    ask(raw);return;
+  }
   let m;
   if(/youtube|\bvideos?\b/.test(t)&&!/\b(music|songs?)\b/.test(t)&&!/turn|switch|stop|close/.test(t)){
     youtube(/youtu\.?be.*[\/=]/.test(t)?raw:t.replace(/\b(please|play|search|for|open|show|me|find|watch|on|in|youtube|a|the|videos?|of|about)\b/g,' ').replace(/\s+/g,' '));
@@ -692,7 +764,7 @@ async function run(raw){
   let rest=t;const ids=[];
   ROOMS.forEach(([i,re])=>{if(rest.match(re)){ids.push(i);rest=rest.replace(re,' ');}});
 
-  if(/status|^(is|are|which|what)\b/.test(t)){
+  if(/status/.test(t)||(/^(is|are|which|what)\b/.test(t)&&(ids.length||/\b(on|off)\b/.test(t)))){
     if(!online||!currentData.buildings){say('The controller is offline, so I do not know the status.');return;}
     const list=ids.length?ids:currentData.buildings.map((b,i)=>i).filter(i=>currentData.buildings[i].state);
     say(list.length?list.map(i=>zone(i)+' is '+(currentData.buildings[i].state?'on':'off')).join(', ')+'.':'Everything is off.');
@@ -703,7 +775,7 @@ async function run(raw){
   if(on!==null&&ids.length){switchMany(ids,on);return;}
   if(on!==null&&/\b(all|everything)\b/.test(t)){switchMany([0,1,2,3,4,5],on);return;} // pumps and CCTV left alone
   if(/\b(hello|hi|jambo|habari)\b/.test(t)){say('Hello, I am '+NAME+'. I can switch zones, give the weather, play music and tell stories.');return;}
-  say('Try: turn on the library, all off, play music, tell me a story about courage, or I feel low.');
+  say('Sorry, I do not know that. '+OFFICE);
 }
 
 [['All on','all on'],['All off','all off'],['Status','status'],['Tell a story','tell me a story'],['I feel low','i feel low'],['Quiet','stop']].forEach(([label,c])=>{
@@ -804,7 +876,7 @@ $('handsFree').onchange=e=>{if(e.target.checked)listen();else if(rec)rec.abort()
 setInterval(()=>{if($('handsFree').checked&&!rec&&!talking&&!document.hidden)listen();},1000);
 
 add('Hello, I am '+NAME+'. Say my name and then an instruction.','bot');
-console.log('KISC assistant version 5');
+console.log('KISC assistant version 6');
 $('homeReply').style.display='none';
 showPage('home');
 if($('handsFree').checked)listen();
