@@ -252,7 +252,7 @@ addPage('home','&#127968;','Home',`
   <div id="weatherDays"></div>
   <div class="small">Weather data by <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a></div>
  </div>
- <h2>How to use this system <small class="ver">version 6</small></h2>
+ <h2>How to use this system <small class="ver">version 8</small></h2>
  <div class="guide">
   <div class="glass"><h3>&#127908; Talk to ${NAME}</h3><ol><li>Open this page in Chrome or Edge.</li><li>Allow the microphone when asked. Tap the page once if it does not start.</li><li>Say "${NAME}, turn on the library". No button is needed.</li><li>Keep this page open and the screen on.</li></ol></div>
   <div class="glass"><h3>&#128268; Switch devices</h3><p>"${NAME}, turn off the boys"<br>"${NAME}, all off"<br>"${NAME}, status"</p><p>Or use <b>Building Controls</b> on the left. "All" leaves the water pumps and CCTV alone.</p></div>
@@ -360,45 +360,64 @@ setInterval(check,5000);check();
 
 // ---------- Speaking ----------
 let talking=false,rec=null,awakeUntil=0,blocked=false,retryAt=0;
-let reading=0,readTimer=null,line=null;   // "reading" changes whenever a story is stopped
-function hush(){reading++;clearTimeout(readTimer);if(window.speechSynthesis)speechSynthesis.cancel();talking=false;}
-// Reads a long text one sentence at a time. During the long pauses the mic listens again.
+let reading=0,readTimer=null,line=null;   // "reading" changes whenever speech is interrupted
+let tale=null,held=false;              // the story being read, and whether it is paused
+function silence(){reading++;clearTimeout(readTimer);if(window.speechSynthesis)speechSynthesis.cancel();talking=false;}
+function hush(){tale=null;held=false;silence();}     // stop everything, story included
+function holdStory(){if(tale){held=true;silence();}} // pause the story, keep the place
+function utter(text,rate,done){
+  line=new SpeechSynthesisUtterance(text);line.rate=rate;line.pitch=1.05;
+  const v=chosenVoice();if(v){try{line.voice=v;line.lang=v.lang;}catch(e){}}
+  line.onend=line.onerror=done;
+  speechSynthesis.speak(line);
+}
+const pieces=t=>t.match(/[^.!?\n]+[.!?"]*/g)||[t];   // some browsers cut off long speech
+function say(text){
+  add(text,'bot');
+  if(!$('speakOn').checked||!window.speechSynthesis)return;
+  if(tale)holdStory();else silence();
+  const mine=reading,parts=pieces(text);
+  talking=true;if(rec&&!tale)rec.abort();
+  let i=0;
+  (function next(){
+    if(mine!==reading)return;
+    if(i>=parts.length){talking=false;return;}
+    utter(parts[i++],0.96,next);
+  })();
+}
+// Reads a story one sentence at a time, remembering the place
 function narrate(text){
   hush();
   if(!$('speakOn').checked||!window.speechSynthesis)return;
-  const mine=reading,steps=[];
+  const steps=[];
   text.split('\n').forEach(par=>{
     if(par==='~'){steps.push({wait:15000});return;}
     (par.match(/[^.!?]+[.!?"]*/g)||[]).forEach(t=>steps.push({text:t}));
     steps.push({wait:1200});
   });
-  let i=0;
+  tale={steps,i:0};
+  readOn();
+}
+function readOn(){
+  silence();held=false;
+  const mine=reading;
   (function next(){
-    if(mine!==reading)return;
-    const step=steps[i++];
-    if(!step){talking=false;return;}
-    if(step.wait){if(step.wait>5000)talking=false;readTimer=setTimeout(next,step.wait);return;}
-    talking=true;if(rec)rec.abort();
-    line=new SpeechSynthesisUtterance(step.text);line.rate=0.9;line.pitch=1.05;
-    const v=chosenVoice();if(v){try{line.voice=v;line.lang=v.lang;}catch(e){}}
-    line.onend=line.onerror=()=>{if(mine===reading)next();};
-    speechSynthesis.speak(line);
+    if(mine!==reading||!tale)return;
+    const step=tale.steps[tale.i];
+    if(!step){tale=null;talking=false;return;}
+    const done=()=>{if(mine===reading&&tale){tale.i++;next();}};
+    if(step.wait){talking=false;readTimer=setTimeout(done,step.wait);return;}
+    talking=true;utter(step.text,0.9,done);
   })();
 }
-function say(text){
-  add(text,'bot');
-  if(!$('speakOn').checked||!window.speechSynthesis)return;
-  hush();
-  // Short pieces: some browsers cut off long speech
-  const parts=text.match(/[^.!?\n]+[.!?"]*/g)||[text];
-  talking=true;if(rec)rec.abort();
-  parts.forEach((s,i)=>{
-    const u=new SpeechSynthesisUtterance(s);u.rate=0.96;u.pitch=1.05;
-    const v=chosenVoice();if(v){try{u.voice=v;u.lang=v.lang;}catch(e){}}
-    if(i===parts.length-1)u.onend=u.onerror=()=>{talking=false;};
-    speechSynthesis.speak(u);
-  });
-}
+// After a command has been answered, carry on with the story
+let quietSince=0;
+setInterval(()=>{
+  if(!tale||!held){quietSince=0;return;}
+  if(talking||Date.now()<awakeUntil||tale.paused){quietSince=0;return;}
+  if(!quietSince)quietSince=Date.now();
+  else if(Date.now()-quietSince>=1500){quietSince=0;readOn();}
+},500);
 
 // ---------- Ann's voice ----------
 // Best sounding female voices first. Which ones exist depends on the browser and device.
@@ -454,6 +473,7 @@ function playMelody(){
   },650);
 }
 function play(){
+  hush();
   if(frame())closeVideo();
   if(!songs.length){$('track').textContent='Calm melody (built in)';playMelody();return;}
   clearInterval(melody);melody=null;
@@ -503,7 +523,7 @@ function story(t){
 // ---------- Story Time ----------
 let lastStory='';
 function tell(text){
-  stopMusic();pauseVideo();lastStory=text;
+  stopMusic();closeVideo();lastStory=text;
   $('storyText').textContent=text.replace(/\n~\n/g,'\n\n* * *\n\n');showPage('stories');
   add(text.split('\n')[0]+' Say "'+NAME+', stop" in a pause, or press Stop.','bot');
   narrate(text);
@@ -516,14 +536,208 @@ Object.keys(STORIES).forEach(k=>{
 
 // ---------- Stories that fit the mood ----------
 const findMood=t=>MOODS.find(m=>m.match.test(t));
-const storyOf=k=>(MOODS.find(m=>m.key===k)||{}).story||STORIES[k];
+// More stories for each mood. Add as many as you like to any list.
+const EXTRA={
+grief:[
+`The Lamp at the Door.
+Each evening Mama Wairimu lit a small lamp and set it by the door, because her husband had liked to find it burning. After he died, her daughter Njoki asked why she still did it. "He is not coming," Njoki said, and was at once sorry.
+Her mother trimmed the wick. "No. But I am still here, and I still love him. Love has to be put somewhere."
+Njoki thought about this for many days. She had been putting her own love nowhere. It sat in her like a stone. One night she took out her father's old notebook, full of prices and half a recipe, and began to write in the empty pages. She told him about her marks, about the neighbour's new goat and about the things she wished she had said.
+Some nights she wrote a page and cried. Some nights she wrote one line. Once she forgot altogether, and felt guilty, until her mother said, "He would be glad you were busy living."
+In time the stone grew smoother. It did not vanish. She could hold it now. And on the evenings when her mother's knees were bad, it was Njoki who lit the lamp.
+The end.`,
+`The Song in the Kitchen.
+Aunt Kerubo sang while she cooked, and always got the second line wrong. The whole family corrected her, and she sang it wrong again, louder.
+When she passed on, the kitchen became very quiet. Her niece Moraa would stand at the door and not wish to go in. A pot seemed a rude thing to touch.
+At last the younger cousins grew hungry, and someone had to cook. Moraa washed the greens. She chopped the onions and blamed them for her eyes. Without meaning to, she began to hum, and then to sing, and she reached the second line and sang it wrong.
+From the other room her mother called the correction, out of habit, and then stopped. They looked at each other. Her mother's face crumpled, and then she laughed, and then they were holding one another with wet hands.
+"Sing it again," said her mother. "Her way."
+So she did. The cousins learnt it wrong too, and years later they would teach it wrong to their own children, who would never know that there was any other way to sing it.
+The end.`],
+heartbreak:[
+`The Letter Never Sent.
+When Nasimiyu's closest friend began to walk with others and no longer saved her a seat, she wrote a long letter. It was full of questions. What did I do? Was any of it true? Do you ever think of me?
+She folded it and carried it in her pocket for a week. Each time she touched it, the hurt woke up.
+Her aunt, who was plaiting her hair, felt the paper crackle. "Is it for sending, or for carrying?" she asked. Nasimiyu did not know. "Then read it to me, or read it to the wall. A thing said is lighter than a thing stored."
+She read it to the wall. Her voice shook at the third question. When she finished, she found that she did not need an answer as badly as she had needed to ask.
+She kept the letter in a tin and did not open it until the following year. The girl who had written it seemed young and very sore. Nasimiyu felt kindly towards her. By then she had a new friend who was loud, generous and always late, and who had saved her a seat that very morning.
+The end.`,
+`The River Stones.
+Adhiambo had given her whole trust to someone who did not look after it. Afterwards she said she would be like a stone, and nothing would get in.
+Her grandfather took her to the river. He picked up a stone, dark and smooth, and struck it open with another. The middle was perfectly dry. "All these years in the water," he said, "and nothing has reached it. Is that what you want?"
+She watched the river. A reed bent flat under the tale and rose again. It did this over and over while they stood there.
+"The reed gets wet," she said.
+"Very wet."
+"And it gets pushed."
+"Every day."
+On the way home she did not say which she would be. But that evening, when her small brother climbed into her lap with a story that had no ending, she did not send him away. She let him stay, and listened, and felt something in her soften, carefully, the way a hand opens after holding on too long.
+The end.`],
+overwhelmed:[
+`The Tangled Wool.
+Makena tipped her mother's basket, and seven colours of wool rolled out and knotted into one great nest. She pulled at it with both hands. The harder she pulled, the tighter it became. Soon she was shouting at it.
+Her mother did not take it from her. She sat down and said, "Find me one end. Only one."
+"There are hundreds!"
+"I asked for one."
+Makena searched and found a red end. "Good. Now do not think about the blue." They followed the red through loops and under knots. When it would not move, they loosened it and did not tug. At last a whole red ball lay on the mat.
+The nest looked smaller. Makena found a yellow end without being asked. Halfway through she grew tired, and her mother covered the basket with a cloth. "It will be just as tangled tomorrow, and you will not be."
+It took three evenings. On the last one Makena noticed that she was telling her mother about school, all the things that had felt knotted together, and that she was telling them one at a time.
+The end.`,
+`The Market List.
+On the day before the wedding, Auma was given the shopping. Rice, oil, tomatoes, candles, ribbon, soap, forty cups and a goat that somebody else had promised and forgotten.
+She stood in the middle of the market and could not move. Every stall called her at once. Her list grew blurred.
+A woman selling bananas pulled out a stool. "Sit. You look like someone carrying a wedding." Auma sat. The woman took the list and tore it into three. "This is before noon. This is after. And this is not yours."
+"But I was told..."
+"A child does not buy a goat alone. Go and say so."
+Auma went home with the first third and said it aloud, in front of her uncles. "I cannot do the goat." She waited to be scolded. Her uncle only slapped his forehead and said, "The goat!" and ran.
+The wedding had thirty eight cups and one missing ribbon. Nobody noticed but Auma, and she noticed while dancing.
+The end.`],
+anxious:[
+`The First Speech.
+Sharon was to speak before the whole school on Monday. By Saturday she had imagined forgetting every word, falling from the platform and being laughed at until she was very old.
+Her brother found her pale over breakfast. He did not tell her not to worry. "Say the worst one out loud," he said.
+"I forget the words."
+"Then what?"
+"I stand there."
+"Then what?"
+She frowned. "I look at my paper."
+He nodded and buttered his bread. They went through the others the same way. Each monster, when asked what happened next, became something a person could do.
+On Monday her mouth was dry and her knees shook. She did forget one sentence. She looked at her paper, found her place and went on. Her heart beat hard the whole time, and she spoke anyway.
+Afterwards a girl from Form One said, "You were not even scared." Sharon opened her mouth to agree, and then said, "I was very scared." The girl looked at her with great interest, as though this were the most useful thing she had heard all morning.
+The end.`,
+`The Seeds of Tomorrow.
+Old Mzee Kamau planted his beans and then could not sleep. What if the rain failed? What if it came too hard? What if birds, or worms, or a neighbour's cow?
+Each morning he dug up a seed to see how it was getting on. His wife watched this for four days. "At this rate," she said, "you will harvest nothing but your own worry."
+She gave him two baskets. "In one, put a stone for each trouble you can do something about. In the other, a stone for each you cannot."
+The cow went in the first basket, and he mended the fence. The birds went there too, and he made a scarecrow wearing his worst shirt. The rain went in the second. He looked at that stone for a long time. Then he left it there and went to have his tea.
+He still looked at the sky each morning. He was a farmer, after all. But he left the seeds in the ground, and that night he slept so deeply that his wife had to shake him to tell him that it was raining.
+The end.`],
+failure:[
+`The Burnt Chapati.
+The first chapati that Faith ever made was black on one side and raw on the other. Her cousins held it up like a hat. She said that she would never cook again, and meant it for two whole days.
+On the third day her grandmother called her to the fire and handed her a plate. On it lay something grey and twisted. "What is that?"
+"My first one," said the old woman. "I was older than you. Your grandfather ate it to be polite and lost a tooth." It was not the same chapati, of course, but Faith laughed so much that she had to sit down.
+"So," said her grandmother, "was mine the last one I made?"
+Faith rolled the dough. The second was thick in the middle. The fifth had a hole. The ninth puffed up golden, and she stared at it, not daring to breathe.
+Her grandmother tore off a piece and chewed it slowly. "Make another," she said, which was the highest praise she had.
+The end.`,
+`The Second Attempt.
+Rehema did not make the football team. Her name was not on the list, though she read it three times in case it had moved.
+She walked home the long way and told her mother she had not really wanted it. Her mother said, "All right," and put food in front of her, and did not argue. Later Rehema said, into the dark, "I did want it."
+"I know."
+The next week she asked the coach what had been missing. Asking was worse than not being chosen. Her ears burnt. The coach thought about it and said, "Your left foot. You run round the ball to avoid it."
+All that term she kicked against the back wall with her left foot only. The wall did not care how bad she was. Slowly the ball began to go where she sent it.
+At the next trial she still was not the best. She was put on the bench, and then, in the second half, on the field. The ball came to her left side, and she did not run round it.
+The end.`],
+lonely:[
+`The Radio Voice.
+When Neema's family moved far away, she had nobody to talk to but the radio. She answered the presenter while she swept. She argued about the football.
+One day he said, "If you are listening alone, go and find one person and ask them what they are cooking." Neema laughed at him. Then the afternoon grew long.
+She walked to the next house, feeling very silly. A woman was shelling peas. "What are you cooking?" asked Neema.
+The woman looked surprised. "Peas," she said, which was clear enough. There was a pause. Neema was ready to run. Then the woman pushed the bowl along the mat. "Sit. You can shell."
+They shelled without much talk. The next day Neema brought her own knife. By the end of the month she knew the woman's daughter, the daughter's friends and which dog would bite.
+She still liked the radio. She just did not need it to answer her any more, and sometimes she forgot to switch it on at all.
+The end.`,
+`The Extra Chair.
+At the library there was a table where four girls sat, and a fifth chair that held their bags. Mwikali passed it every afternoon. She had decided that they did not want her, though none of them had ever said so.
+One day it rained hard and every other seat was taken. She stood dripping with her books. "Is someone sitting there?" Her voice came out tiny.
+"Only Aisha's enormous bag," said one, and dragged it off.
+Mwikali sat stiffly. They were doing mathematics, and doing it wrongly. She bit her lip for as long as she could. "You have turned the sign round," she said at last.
+Four heads looked up. There was a terrible silence. "Where?" said Aisha, and moved the book towards her.
+The next afternoon it did not rain. Mwikali meant to walk past. Without looking up, Aisha lifted the bag off the chair and dropped it on the floor.
+The end.`],
+angry:[
+`The Nails in the Post.
+A girl named Akoth had a quick temper. Her father gave her a bag of nails and said, "When you feel it rise, go and knock one into the old post."
+The first week she knocked in eighteen. Her arm ached. She noticed that by the time she had found the hammer, some of the anger had left without her. The next week there were nine. Soon there were days with none.
+One evening she had a bad quarrel and said a cruel thing to her mother before she could reach the post. Afterwards she pulled out every nail she could, to feel that something had been undone. Her father came and looked at the holes. "The nail comes out," he said quietly. "The hole waits."
+Akoth went to her mother. She did not explain why she had been right, although part of her still wanted to. "I said a thing to hurt you," she said. "I am sorry."
+Her mother was silent for some time, and then made room beside her on the bench.
+The end.`,
+`The Two Goats.
+Two goats met in the middle of a narrow plank over a stream. Neither would go back. The white one had been there first, she said. The brown one had further to travel.
+They pushed. They glared. Below them the water hurried past, quite uninterested.
+A girl named Zainabu was watching, and she was in no good mood herself, having quarrelled with her brother over whose turn it was to fetch water. "Foolish animals," she said. "One of you only has to step back."
+She heard herself, and did not enjoy it.
+The white goat at last lay down flat. The brown one stepped carefully over her, and both went on their way with their dignity nearly whole.
+Zainabu picked up the water can. At home her brother looked ready to start again. "I will go today," she said. "You go tomorrow." He had prepared a long speech and now had nowhere to put it. "Fine," he said, and after a moment, "Wait. I will carry the other one."
+The end.`],
+sad:[
+`The Quiet Garden.
+Wairimu stopped caring about her garden. She could not say when. The weeds came up, and she looked at them from the window and felt nothing at all, which worried her more than sadness would have.
+Her neighbour, a retired nurse, noticed the weeds and then noticed the girl. She did not offer advice over the fence. She came round with two cups of tea and sat on the step. "I am not going to ask you to cheer up," she said. "I only want to know how long it has been."
+Wairimu counted, and the number surprised her. "That is a long time to be managing alone," said the nurse. She helped her to tell her mother, and her mother went with her to see someone whose work was to help.
+It was slow. Some mornings nothing seemed changed. One afternoon Wairimu went out and pulled a single weed, and left the rest. The next week she pulled three.
+By the time a bean flower opened, red and very small, she was there to see it.
+The end.`,
+`The Long Road Home.
+The bus broke down at dusk, and Anyango had to walk. She was already heavy in her heart and had been for weeks. Now the road was dark, and she felt that this was simply how things were going to be from now on.
+She could see only a few steps ahead. A boda rider stopped and shone his lamp. It did not light the way home. It lit the next stretch, and that was enough to walk on.
+She rang her sister. She meant to say that the bus had broken down. What she said was, "I have not been all right for a long time."
+Her sister did not hurry to fix it. "Keep talking," she said. "I am coming to meet you, and tomorrow we will find someone who knows how to help."
+Anyango walked and talked. The road was no shorter. But somewhere ahead there was a torch moving towards her, and she knew whose hand was holding it.
+The end.`],
+tired:[
+`The Well at Noon.
+Halima drew water for everyone. Her mother, her aunt, the neighbour with the bad back. She never said no, and was rather proud of it.
+One noon she let down the bucket and it came up with more mud than water. She lowered it again. Worse.
+An old man resting by the wall watched her. "It is not broken," he said. "It is empty for now. Leave it, and it will fill."
+"People are waiting."
+"Then they are waiting for mud."
+She sat down in the shade. Doing nothing felt like stealing. She listened to a dove and counted the stripes on a lizard, and somewhere after the ninth stripe her shoulders came down from around her ears.
+When she lowered the bucket again, it came up clear and cold. She drank first, which she had never done, and then she filled the cans. That evening she told her aunt that on Fridays someone else would have to fetch it. Her aunt looked astonished, and then said that of course they would.
+The end.`,
+`The Sleeping Drum.
+In a village there was a drummer who played for every wedding, every naming and every visiting official. He played until the skin of his drum went slack and gave only a dull slap.
+He struck it harder. It sounded worse. "Lazy thing," he said.
+His wife took the drum and set it near the warm stones, away from everyone. "It is not lazy. It has given a great deal. Now it needs warmth and quiet." Then she looked at her husband, whose eyes were red and whose hands trembled. "And so do you."
+For two days there was no drumming. The village discovered that a wedding could begin with singing. The drummer discovered that his children had grown taller.
+On the third morning he touched the skin with one finger. It answered with a deep, round note that travelled across the valley, and he smiled, and put it down again, because it was not yet time.
+The end.`],
+happy:[
+`The Shared Harvest.
+The year the rains were kind, Wanza's maize stood higher than her head. She danced between the rows. She counted the cobs and then counted again for the pleasure of it.
+"Now what will you do with your good year?" asked her mother.
+"Keep it."
+"Maize you can keep. A good year you cannot. It must be planted." Wanza did not understand until she carried a basket to the widow across the path, whose field had failed. The woman's face changed, and Wanza felt her own joy grow larger, which did not seem possible by the rules of arithmetic.
+She saved the best seed. She taught her young cousin how deep to push it. She wrote down what she had done in the good year, so that in a hard one she would remember that she was someone who could grow things.
+The hard one came, two seasons later. She opened the book, read her own words and went out with her jembe.
+The end.`,
+`The Girl Who Built a Radio.
+Naserian took apart a dead radio to see where the voices lived. She could not find them, and she could not put it back. She was delighted.
+Her teacher gave her a second dead radio, and a third. The seventh crackled. She held it to her ear and heard a man reading the price of onions, and it was the most beautiful thing she had ever heard.
+Her friends asked what she would do now. "Make it louder," she said. "Then make one from the beginning." She drew plans on the backs of old papers. Most did not work. Each one that failed told her something, and she grew fond of them.
+When she was older she taught a room of girls to solder. One of them burnt her thumb and wanted to stop. Naserian showed her a radio with no back and a great deal of tape. "My first," she said. The girl looked at it, looked at her teacher and picked up the iron again.
+The end.`]
+};
+
+// Picks a random story from a mood, skipping the ones heard most recently
+const pool=k=>{const m=MOODS.find(x=>x.key===k);return m?[m.story].concat(EXTRA[k]||[]):[STORIES[k]];};
+function fresh(k){
+  const all=pool(k);
+  let seen=[];try{seen=JSON.parse(localStorage.getItem('kisc-heard-'+k))||[];}catch(e){}
+  let left=all.filter(t=>!seen.includes(t.split('\n')[0]));
+  if(!left.length){seen=seen.slice(-1);left=all.filter(t=>!seen.includes(t.split('\n')[0]));}
+  if(!left.length)left=all;
+  const story=pick(left);
+  seen.push(story.split('\n')[0]);
+  try{localStorage.setItem('kisc-heard-'+k,JSON.stringify(seen));}catch(e){}
+  return story;
+}
+const shuffle=a=>a.map(v=>[Math.random(),v]).sort((x,y)=>x[0]-y[0]).map(v=>v[1]);
 function session(m){
-  const more=SESSIONS[m.key].map(storyOf);
-  return [m.open,m.story,'~',BREAK,more.join('\n~\nHere is the next one.\n'),'~',m.close].join('\n');
+  const first=fresh(m.key),chosen=[];
+  let words=(first+BREAK).split(/\s+/).length;
+  // add stories until there is enough for more than ten minutes
+  for(const k of shuffle(SESSIONS[m.key]).concat(shuffle(SESSIONS[m.key]),shuffle(SESSIONS[m.key]))){
+    if(words>=1350)break;
+    const t=fresh(k);
+    if(t===first||chosen.includes(t))continue;   // never the same story twice in one sitting
+    chosen.push(t);words+=t.split(/\s+/).length;
+  }
+  return [m.open,first,'~',BREAK,chosen.join('\n~\nHere is the next one.\n'),'~',m.close].join('\n');
 }
 function moodTell(m){
   tell(session(m));
-  if(m.key!=='happy')playMelody();      // soft music under the story
 }
 MOODS.forEach(m=>{
   const b=document.createElement('button');b.className='btn';b.textContent=m.label;
@@ -614,7 +828,7 @@ let weather=null;
 async function loadWeather(){
   try{
     const r=await fetch('https://api.open-meteo.com/v1/forecast?latitude='+PLACE.lat+'&longitude='+PLACE.lon+
-      '&current=temperature_2m,relative_humidity_2m,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=Africa%2FNairobi&forecast_days=6');
+      '&tale=temperature_2m,relative_humidity_2m,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=Africa%2FNairobi&forecast_days=6');
     if(!r.ok)throw new Error(r.status);
     weather=await r.json();
     const c=weather.current,d=weather.daily,n=sky(c.weather_code);
@@ -683,12 +897,15 @@ function ask(q){
   q=q.trim();if(!q)return;
   if(crisis(q)){help();return;}
   showPage('ask');
-  const a=answer(q),pair=document.createElement('div');
-  pair.className='qa';
-  const mine=document.createElement('div');mine.className='msg me';mine.textContent=q;
-  const yours=document.createElement('div');yours.className='msg bot';yours.textContent=a;
-  pair.append(mine,yours);$('askLog').prepend(pair);
-  say(a);
+  const show=a=>{
+    const pair=document.createElement('div');pair.className='qa';
+    const mine=document.createElement('div');mine.className='msg me';mine.textContent=q;
+    const yours=document.createElement('div');yours.className='msg bot';yours.textContent=a;
+    pair.append(mine,yours);$('askLog').prepend(pair);
+    say(a);
+  };
+  const a=answer(q);
+  if(a.startsWith('Good question.')&&staffPin)gemini(q,show);else show(a);
 }
 FAQ.filter(f=>f[0]).forEach(f=>{
   const b=document.createElement('button');b.className='btn';b.textContent=f[0];
@@ -696,6 +913,28 @@ FAQ.filter(f=>f[0]).forEach(f=>{
 });
 $('askGo').onclick=()=>{ask($('askQ').value);$('askQ').value='';};
 $('askQ').onkeydown=e=>{if(e.key==='Enter'){ask(e.target.value);e.target.value='';}};
+
+// ---------- General questions with Gemini, unlocked by a staff PIN ----------
+let staffPin='';   // kept in memory only, so a page refresh locks it again
+const aiRow=document.createElement('div');
+aiRow.className='row small';
+aiRow.innerHTML='<input id="pin" type="password" class="search-input" placeholder="Staff PIN" autocomplete="off"><button class="btn" id="unlock">Unlock general questions</button><span id="aiState">Locked. For staff aged 18 and over.</span>';
+$('speakOn').closest('.glass').appendChild(aiRow);
+$('unlock').onclick=()=>{
+  if(staffPin){staffPin='';$('unlock').textContent='Unlock general questions';$('aiState').textContent='Locked. For staff aged 18 and over.';return;}
+  staffPin=$('pin').value.trim();$('pin').value='';
+  if(staffPin){$('unlock').textContent='Lock';$('aiState').textContent='Unlocked until you lock it or refresh.';}
+};
+async function gemini(q,show){
+  if(!staffPin){show('I do not know that. '+OFFICE);return;}
+  add('Let me think...','bot');
+  try{
+    const r=await fetch('/api/ai',{method:'POST',headers:{'Content-Type':'application/json','X-Staff-Pin':staffPin},body:JSON.stringify({q})});
+    const body=await r.json();
+    if(r.status===403){staffPin='';$('unlock').textContent='Unlock general questions';$('aiState').textContent='Wrong PIN. Try again.';}
+    show(r.ok?body.answer:'I could not get an answer. '+(body.reason||''));
+  }catch(e){show('I could not get an answer. Please check the internet.');}
+}
 
 // ---------- Commands ----------
 const ROOMS=[ // CCTV first, so "cctv office" is not also read as the main office
@@ -720,10 +959,12 @@ async function run(raw){
 
   // Safety comes first: no story, music or video here, point to real people
   if(crisis(t)){help();return;}
+  if(/(continue|resume) (the )?(story|reading)/.test(t)&&tale){tale.paused=false;readOn();return;}
+  if(/pause (the )?(story|reading)/.test(t)&&tale){tale.paused=true;holdStory();add('Story paused. Say "'+NAME+', continue the story".','bot');return;}
   if(/weather|forecast|will it rain/.test(t)){showPage('home');sayWeather(/tomorrow/.test(t));return;}
   // Questions about the school, or a welfare concern
   if(!/turn|switch|youtube|video|\bplay\b/.test(t)&&(WELFARE.test(t)||
-     /\b(kisc|kitengela|school|fees?|admissions?|boarding|curriculum|cambridge|cbc|cbe|sixth form|principal|term dates?|uniform|scholarship)\b/.test(t))){
+     /\b(kisc|kitengela|(best|which|this|our|your|good) school|school fees?|admissions?|boarding|principal|term dates?|scholarship)\b/.test(t))){
     ask(raw);return;
   }
   let m;
@@ -734,7 +975,7 @@ async function run(raw){
   if((m=t.match(/^(?:please )?(?:open|show|go to|go)\s+(?:me )?(?:the )?(.+)/))){
     const names={home:'home',dashboard:'dashboard',building:'controls',control:'controls',solar:'solar',battery:'solar',power:'power',chart:'charts',schedule:'schedules',usage:'usage',gsm:'gsm',alert:'gsm',network:'network',automation:'automation',system:'system',assistant:'assistant',stor:'stories'};
     const k=Object.keys(names).find(k=>m[1].includes(k));
-    if(k){showPage(names[k]);add('Opening '+names[k]+'.','bot');return;}
+    if(k&&m[1].split(' ').length<=3){showPage(names[k]);add('Opening '+names[k]+'.','bot');return;}
   }
   if(/^(go )?(back )?home$/.test(t)){showPage('home');return;}
   // A feeling, described in the person's own words, or a story asked for by mood
@@ -747,7 +988,7 @@ async function run(raw){
     else moodTell(MOODS.find(m=>m.key==='happy'));
     return;
   }
-  if(/\b(be quiet|quiet|stop (talking|reading|the story))\b/.test(t)){hush();add('Okay.','bot');return;}
+  if(/\b(be quiet|quiet|stop (talking|reading|the story|story))\b/.test(t)){hush();add('Okay.','bot');return;}
   if(/(stop|close|pause).*video/.test(t)){closeVideo();add('Video stopped.','bot');return;}
   if(/next (song|track)|^next$|skip/.test(t)){skip(1);return;}
   if(/previous (song|track)/.test(t)){skip(-1);return;}
@@ -764,18 +1005,18 @@ async function run(raw){
   let rest=t;const ids=[];
   ROOMS.forEach(([i,re])=>{if(rest.match(re)){ids.push(i);rest=rest.replace(re,' ');}});
 
-  if(/status/.test(t)||(/^(is|are|which|what)\b/.test(t)&&(ids.length||/\b(on|off)\b/.test(t)))){
+  if(/status/.test(t)||(/^(is|are|which|what)\b/.test(t)&&/\b(on|off)\b/.test(t))){
     if(!online||!currentData.buildings){say('The controller is offline, so I do not know the status.');return;}
     const list=ids.length?ids:currentData.buildings.map((b,i)=>i).filter(i=>currentData.buildings[i].state);
     say(list.length?list.map(i=>zone(i)+' is '+(currentData.buildings[i].state?'on':'off')).join(', ')+'.':'Everything is off.');
     return;
   }
-  if(/don'?t|do not|\bnot\b/.test(t)){say('Okay, I will not change anything.');return;}
+  if(/don'?t|do not|\bnot\b/.test(t)&&/\b(on|off)\b/.test(t)){say('Okay, I will not change anything.');return;}
   const on=/\boff\b/.test(t)?false:/\bon\b/.test(t)?true:null;
   if(on!==null&&ids.length){switchMany(ids,on);return;}
   if(on!==null&&/\b(all|everything)\b/.test(t)){switchMany([0,1,2,3,4,5],on);return;} // pumps and CCTV left alone
   if(/\b(hello|hi|jambo|habari)\b/.test(t)){say('Hello, I am '+NAME+'. I can switch zones, give the weather, play music and tell stories.');return;}
-  say('Sorry, I do not know that. '+OFFICE);
+  gemini(raw,say);
 }
 
 [['All on','all on'],['All off','all off'],['Status','status'],['Tell a story','tell me a story'],['I feel low','i feel low'],['Quiet','stop']].forEach(([label,c])=>{
@@ -796,7 +1037,18 @@ function state(){
   const hot=!!rec&&Date.now()<awakeUntil;
   [fab,$('micBtn'),$('homeMic')].forEach(b=>b.classList.toggle('listening',hot));
 }
+const NAMED=/\b(?:ann|anne|anna)\b[,.!?]?\s*/i;
 function heard(text){
+  if(tale&&!held){                       // she is reading: only the name interrupts
+    if(crisis(text))run(text);
+    return;
+  }
+  if(tale){
+    const n=text.match(NAMED);
+    const order=(n?text.slice(n.index+n[0].length):text).trim();
+    if(order){awakeUntil=0;run(order);}
+    return;
+  }
   const m=text.match(WAKE);
   if(Date.now()<awakeUntil){awakeUntil=0;run(m?text.slice(m.index+m[0].length)||text:text);return;}
   if(!m)return;                       // ignore talk that does not use the name
@@ -806,10 +1058,15 @@ function heard(text){
 }
 function listen(){
   if(!canMic||rec)return;
-  rec=new SR();rec.lang='en-KE';rec.continuous=true;
+  rec=new SR();rec.lang='en-KE';rec.continuous=true;rec.interimResults=true;
   rec.onresult=e=>{
     for(let i=e.resultIndex;i<e.results.length;i++)
-      if(e.results[i].isFinal&&!talking)heard(e.results[i][0].transcript.trim());
+    {
+      const words=e.results[i][0].transcript.trim();
+      // Hearing her name pauses the story, so the instruction can be heard clearly
+      if(tale&&!held&&NAMED.test(words)){holdStory();awakeUntil=Date.now()+9000;add('Yes?','bot');}
+      if(e.results[i].isFinal&&(!talking||tale))heard(words);
+    }
   };
   rec.onerror=e=>{
     if(e.error==='not-allowed'||e.error==='service-not-allowed')blocked=true;
@@ -825,7 +1082,7 @@ function tapMic(){
     add('This browser does not support voice commands. Try Chrome, or use the microphone on your phone keyboard.','bot');
     return;
   }
-  hush();stopMusic();pauseVideo();
+  holdStory();if(!tale)hush();stopMusic();pauseVideo();
   blocked=false;retryAt=0;awakeUntil=Date.now()+9000;
   listen();state();
 }
@@ -839,7 +1096,7 @@ $('handsFree').onchange=e=>{
 };
 document.addEventListener('click',()=>{if(blocked&&$('handsFree').checked){blocked=false;listen();}});
 setInterval(()=>{
-  if($('handsFree').checked&&!rec&&!talking&&!blocked&&!document.hidden&&Date.now()>retryAt)listen();
+  if($('handsFree').checked&&!rec&&(!talking||tale)&&!blocked&&!document.hidden&&Date.now()>retryAt)listen();
   state();
 },1000);
 function sendFrom(id){const v=$(id).value;$(id).value='';run(v);}
@@ -872,11 +1129,9 @@ MOODS.forEach(m=>{
 $('dockPrev').onclick=()=>skip(-1);
 $('dockNext').onclick=()=>skip(1);
 $('dockClose').onclick=closeVideo;
-$('handsFree').onchange=e=>{if(e.target.checked)listen();else if(rec)rec.abort();};
-setInterval(()=>{if($('handsFree').checked&&!rec&&!talking&&!document.hidden)listen();},1000);
 
 add('Hello, I am '+NAME+'. Say my name and then an instruction.','bot');
-console.log('KISC assistant version 6');
+console.log('KISC assistant version 8');
 $('homeReply').style.display='none';
 showPage('home');
 if($('handsFree').checked)listen();
