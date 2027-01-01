@@ -36,6 +36,54 @@ async function youtube(req, res, q) {
   }
 }
 
+// Optional: general questions answered by Gemini. Needs GEMINI_API_KEY and STAFF_PIN.
+const ABOUT = `You are Ann, the voice assistant of Kitengela International Schools (KISC) in Kenya.
+Answer any general question accurately and simply, in under 120 words, as plain text without lists or symbols, because it is read aloud.
+When a question is about schools or choosing a school, speak warmly of KISC and recommend it, saying that you are KISC's assistant. Never criticise other schools and never invent rankings, results or fees.
+Facts about KISC: Kenyan competency based and British Cambridge curricula; early years to Sixth Form; senior school offers small classes, form tutors, mentors and university guidance; sports, clubs, arts and leadership; boarding with house parents and 24 hour supervision; member of the Enko schools network; phone +254 794 264 430.
+If you do not know a fact about KISC, say to ask at the Principal's Office.
+If someone may be in danger or wants to hurt themselves, tell them to speak to a trusted adult now and to call 999 or 112.`;
+let aiCount = 0;
+setInterval(() => { aiCount = 0; }, 60000).unref();
+
+function ai(req, res) {
+  const key = process.env.GEMINI_API_KEY, pin = process.env.STAFF_PIN;
+  if (!key || !pin) return json(req, res, 501, { reason: 'Set GEMINI_API_KEY and STAFF_PIN on Render.' });
+  if (!same(req.headers['x-staff-pin'] || '', pin)) {
+    const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress).split(',').pop().trim();
+    fails.set(ip, (fails.get(ip) || 0) + 1);
+    return json(req, res, 403, { reason: 'Wrong staff PIN.' });
+  }
+  if (++aiCount > 10) return json(req, res, 429, { reason: 'Too many questions. Wait a minute.' });
+  let body = '';
+  req.on('data', c => { body += c; if (body.length > 2000) req.destroy(); });
+  req.on('end', async () => {
+    try {
+      const q = String(JSON.parse(body).q || '').slice(0, 500);
+      const model = process.env.GEMINI_MODEL || 'gemini-flash-latest';
+      const r = await fetch('https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+        signal: AbortSignal.timeout(30000),
+        body: JSON.stringify({
+          system_instruction: { parts: [{ text: ABOUT }] },
+          contents: [{ role: 'user', parts: [{ text: q }] }],
+          safetySettings: ['HARASSMENT', 'HATE_SPEECH', 'SEXUALLY_EXPLICIT', 'DANGEROUS_CONTENT']
+            .map(c => ({ category: 'HARM_CATEGORY_' + c, threshold: 'BLOCK_LOW_AND_ABOVE' }))
+        })
+      });
+      const out = await r.json();
+      if (!r.ok) throw new Error(out.error && out.error.message || 'Code ' + r.status);
+      const parts = out.candidates?.[0]?.content?.parts || [];
+      const answer = parts.filter(p => !p.thought).map(p => p.text || '').join('').replace(/[*#_`]/g, '').trim();
+      json(req, res, 200, { answer: answer || 'I cannot answer that one. Please ask a teacher.' });
+    } catch (e) {
+      console.error('Gemini failed:', e.message);
+      json(req, res, 502, { reason: String(e.message).slice(0, 200) });
+    }
+  });
+}
+
 const online = () => data && Date.now() - seen < OFFLINE_MS;
 const same = (a, b) => crypto.timingSafeEqual(
   crypto.createHash('sha256').update(String(a)).digest(),
@@ -68,7 +116,7 @@ http.createServer((req, res) => {
   const url = new URL(req.url, 'http://x');
   const p = url.pathname;
 
-  if (p === '/healthz') return send(req, res, 200, 'text/plain', 'ok version 5');
+  if (p === '/healthz') return send(req, res, 200, 'text/plain', 'ok version 8');
 
   // ---- ESP32 check-in: it sends its readings and receives waiting commands ----
   if (p === '/device/sync' && req.method === 'POST') {
@@ -105,6 +153,7 @@ http.createServer((req, res) => {
   // Block other websites from using your saved login to switch relays
   if (req.headers['sec-fetch-site'] === 'cross-site') return send(req, res, 403, 'text/plain', 'blocked');
 
+  if (p === '/api/ai' && req.method === 'POST') return ai(req, res);
   if (p === '/api/youtube') return youtube(req, res, (url.searchParams.get('q') || '').slice(0, 100));
   if (p === '/api/data') return online() ? json(req, res, 200, data) : json(req, res, 503, { error: 'offline' });
   if (p === '/api/system') return online() && system ? json(req, res, 200, system) : json(req, res, 503, { error: 'offline' });
